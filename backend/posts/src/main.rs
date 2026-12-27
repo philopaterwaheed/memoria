@@ -97,7 +97,16 @@ impl IntoResponse for ApiError {
 async fn connect_database() -> Result<Database, String> {
     let url = env::var("TURSO_DATABASE_URL")
         .or_else(|_| env::var("LIBSQL_URL"))
-        .unwrap_or_else(|_| "file:/tmp/post-creation.db".to_string());
+        .ok()
+        .filter(|url| !url.is_empty())
+        .or_else(|| {
+            if env::var_os("VERCEL").is_some() {
+                None
+            } else {
+                Some("file:/tmp/post-creation.db".to_string())
+            }
+        })
+        .ok_or_else(|| "Set TURSO_DATABASE_URL to a persistent database URL".to_string())?;
 
     if url.starts_with("libsql://") || url.starts_with("https://") {
         let token = env::var("TURSO_AUTH_TOKEN")
@@ -336,6 +345,12 @@ fn build_app(database: Database) -> Router {
         .route("/posts", post(ingest_posts).get(list_posts))
         .with_state(state)
         .layer(cors)
+}
+
+pub async fn vercel_app() -> Result<Router, String> {
+    let database = connect_database().await?;
+    initialize_database(&database).await?;
+    Ok(build_app(database))
 }
 
 #[tokio::main]
