@@ -454,6 +454,45 @@ func createPost(topic string, educationalOnly bool) error {
 	}
 
 	fmt.Printf("\n=== %s ===\n%s\nSaved: %s\n\n", record.Title, record.Body, filename)
+	if backendURL := strings.TrimSpace(os.Getenv("BACKEND_URL")); backendURL != "" {
+		if err := uploadPost(backendURL, strings.TrimSpace(os.Getenv("BACKEND_API_KEY")), post); err != nil {
+			fmt.Fprintf(os.Stderr, "Backend upload failed for %q; local draft is saved at %s: %v\n", record.Title, filename, err)
+		} else {
+			fmt.Printf("Uploaded: %s\n", backendURL)
+		}
+	}
+	return nil
+}
+
+func uploadPost(backendURL, apiKey string, post []byte) error {
+	parsedURL, err := url.Parse(strings.TrimRight(strings.TrimSpace(backendURL), "/"))
+	if err != nil || parsedURL.Host == "" || (parsedURL.Scheme != "http" && parsedURL.Scheme != "https") {
+		return fmt.Errorf("invalid backend URL %q", backendURL)
+	}
+	if !strings.HasSuffix(strings.TrimRight(parsedURL.Path, "/"), "/posts") {
+		parsedURL.Path = strings.TrimRight(parsedURL.Path, "/") + "/posts"
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	request, err := http.NewRequestWithContext(ctx, http.MethodPost, parsedURL.String(), strings.NewReader(string(post)))
+	if err != nil {
+		return fmt.Errorf("create backend request: %w", err)
+	}
+	request.Header.Set("Content-Type", "application/json")
+	if apiKey != "" {
+		request.Header.Set("x-api-key", apiKey)
+	}
+
+	response, err := http.DefaultClient.Do(request)
+	if err != nil {
+		return fmt.Errorf("send backend request: %w", err)
+	}
+	defer response.Body.Close()
+	if response.StatusCode < http.StatusOK || response.StatusCode >= http.StatusMultipleChoices {
+		message, _ := io.ReadAll(io.LimitReader(response.Body, 4096))
+		return fmt.Errorf("backend returned %s: %s", response.Status, strings.TrimSpace(string(message)))
+	}
 	return nil
 }
 
