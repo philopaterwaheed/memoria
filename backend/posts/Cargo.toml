@@ -17,5 +17,5 @@ vercel_runtime = { version = "2.4", features = ["axum"] }
 uuid = { version = "1.30.0", features = ["v4"] }
 
 [[bin]]
-name = "posts-vercel"
+name = "main"
 path = "api/axum.rs"
