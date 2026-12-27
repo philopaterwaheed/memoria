@@ -3,10 +3,5 @@
   "rewrites": [
     { "source": "/health", "destination": "/api/axum" },
     { "source": "/posts", "destination": "/api/axum" }
-  ],
-  "functions": {
-    "api/axum.rs": {
-      "maxDuration": 30
-    }
-  }
+  ]
 }
