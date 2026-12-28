@@ -20,7 +20,6 @@ import (
 )
 
 var (
-	errTooShort = errors.New("summary is shorter than 250 characters")
 	errPerson   = errors.New("person biographies are not included")
 	requestMu   sync.Mutex
 	lastRequest time.Time
@@ -527,15 +526,13 @@ func createPost(topic string, educationalOnly bool) error {
 	if err := json.NewDecoder(io.LimitReader(response.Body, 1<<20)).Decode(&article); err != nil {
 		return fmt.Errorf("read article summary: %w", err)
 	}
-	if article.Extract == "" || article.ContentURLs.Desktop.Page == "" {
+	if article.ContentURLs.Desktop.Page == "" {
 		return fmt.Errorf("no article summary found for %q", topic)
 	}
 	if article.Type == "disambiguation" {
 		return fmt.Errorf("%q is ambiguous; try a more specific topic", topic)
 	}
-	if !extractMeetsMinimum(article.Extract) {
-		return errTooShort
-	}
+	summaryEligible := extractMeetsMinimum(article.Extract)
 	if educationalOnly && educationScore(article.Title+" "+article.Description+" "+article.Extract) == 0 {
 		return errors.New("article is outside the preferred educational topics")
 	}
@@ -552,11 +549,14 @@ func createPost(topic string, educationalOnly bool) error {
 		return errPerson
 	}
 
-	ollamaCtx, cancelOllama := context.WithTimeout(context.Background(), 2*time.Minute)
-	factBody, err := rewriteAsFact(ollamaCtx, ollamaBaseURL(), ollamaModel(), article.Title, article.Description, article.Extract)
-	cancelOllama()
-	if err != nil {
-		return fmt.Errorf("rewrite article as a fact with Ollama: %w", err)
+	factBody := ""
+	if summaryEligible {
+		ollamaCtx, cancelOllama := context.WithTimeout(context.Background(), 2*time.Minute)
+		factBody, err = rewriteAsFact(ollamaCtx, ollamaBaseURL(), ollamaModel(), article.Title, article.Description, article.Extract)
+		cancelOllama()
+		if err != nil {
+			return fmt.Errorf("rewrite article as a fact with Ollama: %w", err)
+		}
 	}
 
 	thumbnailURL, thumbnailLicense, thumbnailLicenseURL, thumbnailAttribution, thumbnailErr := commercialThumbnail(article.Thumbnail.Source)
@@ -565,7 +565,7 @@ func createPost(topic string, educationalOnly bool) error {
 	}
 
 	record := postRecord{
-		ID:                   deterministicAnswerID(article.ContentURLs.Desktop.Page, factBody),
+		ID:                   "",
 		Title:                article.Title,
 		Category:             category,
 		Description:          article.Description,
@@ -585,8 +585,11 @@ func createPost(topic string, educationalOnly bool) error {
 		Status:               "draft",
 		CreatedAt:            time.Now().UTC(),
 	}
-	if err := savePost(record, slug(topic)+".json"); err != nil {
-		return err
+	if summaryEligible {
+		record.ID = deterministicAnswerID(article.ContentURLs.Desktop.Page, factBody)
+		if err := savePost(record, slug(topic)+".json"); err != nil {
+			return err
+		}
 	}
 
 	articleText, err := fetchArticleText(article.Title)
