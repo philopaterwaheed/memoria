@@ -1,9 +1,9 @@
 use axum::{
     Json, Router,
-    extract::{Query, State},
+    extract::{Path, Query, State},
     http::{HeaderMap, StatusCode},
     response::{IntoResponse, Response},
-    routing::{get, post},
+    routing::{get, patch, post},
 };
 use chrono::Utc;
 use libsql::{Builder, Database, Value};
@@ -17,6 +17,8 @@ struct PostRecord {
     title: String,
     #[serde(default)]
     category: String,
+    #[serde(default)]
+    topics: Vec<String>,
     #[serde(default)]
     description: Option<String>,
     body: String,
@@ -132,6 +134,7 @@ async fn initialize_database(database: &Database) -> Result<(), String> {
                 id TEXT PRIMARY KEY NOT NULL,
                 title TEXT NOT NULL,
                 category TEXT,
+                topics TEXT,
                 description TEXT,
                 body TEXT NOT NULL,
                 thumbnail_url TEXT,
@@ -156,6 +159,10 @@ async fn initialize_database(database: &Database) -> Result<(), String> {
         .await
         .map_err(|error| error.to_string())?;
     Ok(())
+}
+
+fn parse_topics(value: &str) -> Vec<String> {
+    serde_json::from_str(value).unwrap_or_default()
 }
 
 fn optional_text(value: Option<&String>) -> String {
@@ -186,17 +193,7 @@ async fn ingest_posts(
     headers: HeaderMap,
     Json(input): Json<PostInput>,
 ) -> Result<Json<IngestResponse>, ApiError> {
-    if let Some(expected) = &state.ingest_api_key {
-        let provided = headers
-            .get("x-api-key")
-            .and_then(|value| value.to_str().ok());
-        if provided != Some(expected.as_str()) {
-            return Err(ApiError(
-                StatusCode::UNAUTHORIZED,
-                "Invalid API key".to_string(),
-            ));
-        }
-    }
+    require_ingest_key(&state, &headers)?;
 
     let mut posts = match input {
         PostInput::One(post) => vec![post],
@@ -229,17 +226,18 @@ async fn ingest_posts(
         let rows_inserted = connection
             .execute(
                 "INSERT OR IGNORE INTO posts (
-                    id, title, category, description, body,
+                    id, title, category, topics, description, body,
                     thumbnail_url, thumbnail_license, thumbnail_license_url, thumbnail_attribution,
                     source_name, source_url, license, license_url, attribution,
                     commercial_use_allowed, attribution_required, share_alike_required,
                     status, created_at, inserted_at
                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10,
-                          ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20)",
+                          ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21)",
                 libsql::params![
                     post.id.clone(),
                     post.title.clone(),
                     post.category.clone(),
+                    serde_json::to_string(&post.topics).unwrap_or_default(),
                     optional_text(post.description.as_ref()),
                     post.body.clone(),
                     optional_text(post.thumbnail_url.as_ref()),
@@ -282,7 +280,7 @@ async fn list_posts(
 
     let mut rows = connection
         .query(
-            "SELECT id, title, category, description, body,
+            "SELECT id, title, category, topics, description, body,
                     thumbnail_url, thumbnail_license, thumbnail_license_url, thumbnail_attribution,
                     source_name, source_url, license, license_url, attribution,
                     commercial_use_allowed, attribution_required, share_alike_required,
@@ -305,26 +303,146 @@ async fn list_posts(
             id: row_text(&row, 0),
             title: row_text(&row, 1),
             category: row_text(&row, 2),
-            description: Some(row_text(&row, 3)).filter(|value| !value.is_empty()),
-            body: row_text(&row, 4),
-            thumbnail_url: Some(row_text(&row, 5)).filter(|value| !value.is_empty()),
-            thumbnail_license: Some(row_text(&row, 6)).filter(|value| !value.is_empty()),
-            thumbnail_license_url: Some(row_text(&row, 7)).filter(|value| !value.is_empty()),
-            thumbnail_attribution: Some(row_text(&row, 8)).filter(|value| !value.is_empty()),
-            source_name: row_text(&row, 9),
-            source_url: row_text(&row, 10),
-            license: row_text(&row, 11),
-            license_url: row_text(&row, 12),
-            attribution: row_text(&row, 13),
-            commercial_use_allowed: row_bool(&row, 14),
-            attribution_required: row_bool(&row, 15),
-            share_alike_required: row_bool(&row, 16),
-            status: row_text(&row, 17),
-            created_at: Some(row_text(&row, 18)).filter(|value| !value.is_empty()),
+            topics: parse_topics(&row_text(&row, 3)),
+            description: Some(row_text(&row, 4)).filter(|value| !value.is_empty()),
+            body: row_text(&row, 5),
+            thumbnail_url: Some(row_text(&row, 6)).filter(|value| !value.is_empty()),
+            thumbnail_license: Some(row_text(&row, 7)).filter(|value| !value.is_empty()),
+            thumbnail_license_url: Some(row_text(&row, 8)).filter(|value| !value.is_empty()),
+            thumbnail_attribution: Some(row_text(&row, 9)).filter(|value| !value.is_empty()),
+            source_name: row_text(&row, 10),
+            source_url: row_text(&row, 11),
+            license: row_text(&row, 12),
+            license_url: row_text(&row, 13),
+            attribution: row_text(&row, 14),
+            commercial_use_allowed: row_bool(&row, 15),
+            attribution_required: row_bool(&row, 16),
+            share_alike_required: row_bool(&row, 17),
+            status: row_text(&row, 18),
+            created_at: Some(row_text(&row, 19)).filter(|value| !value.is_empty()),
         });
     }
 
     Ok(Json(posts))
+}
+
+#[derive(Debug, Deserialize)]
+struct UpdatePostInput {
+    #[serde(default)]
+    category: Option<String>,
+    #[serde(default)]
+    topics: Option<Vec<String>>,
+    #[serde(default)]
+    body: Option<String>,
+}
+
+fn require_ingest_key(state: &AppState, headers: &HeaderMap) -> Result<(), ApiError> {
+    if let Some(expected) = &state.ingest_api_key {
+        let provided = headers
+            .get("x-api-key")
+            .and_then(|header| header.to_str().ok());
+        if provided != Some(expected.as_str()) {
+            return Err(ApiError(
+                StatusCode::UNAUTHORIZED,
+                "Invalid API key".to_string(),
+            ));
+        }
+    }
+    Ok(())
+}
+
+async fn update_post(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    Json(input): Json<UpdatePostInput>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    require_ingest_key(&state, &headers)?;
+    let connection = state
+        .database
+        .connect()
+        .map_err(|error| ApiError(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))?;
+
+    let mut updated = 0usize;
+    if let Some(category) = input.category {
+        let category = category.trim();
+        updated = connection
+            .execute(
+                "UPDATE posts SET category = ?1 WHERE id = ?2",
+                libsql::params![category, id.clone()],
+            )
+            .await
+            .map_err(|error| ApiError(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))?
+            as usize;
+    }
+    if let Some(body) = input.body {
+        let body = body.trim();
+        if body.is_empty() {
+            return Err(ApiError(
+                StatusCode::BAD_REQUEST,
+                "body cannot be empty".to_string(),
+            ));
+        }
+        updated = connection
+            .execute(
+                "UPDATE posts SET body = ?1 WHERE id = ?2",
+                libsql::params![body, id.clone()],
+            )
+            .await
+            .map_err(|error| ApiError(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))?
+            as usize;
+    }
+    if let Some(topics) = input.topics {
+        let topics = topics
+            .iter()
+            .map(|topic| topic.trim())
+            .filter(|topic| !topic.is_empty())
+            .take(5)
+            .collect::<Vec<_>>();
+        let topics_json = serde_json::to_string(&topics)
+            .map_err(|error| ApiError(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))?;
+        updated = connection
+            .execute(
+                "UPDATE posts SET topics = ?1 WHERE id = ?2",
+                libsql::params![topics_json, id.clone()],
+            )
+            .await
+            .map_err(|error| ApiError(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))?
+            as usize;
+    }
+    if updated == 0 {
+        return Err(ApiError(
+            StatusCode::NOT_FOUND,
+            format!("Post {id} was not found"),
+        ));
+    }
+    Ok(Json(serde_json::json!({ "updated": 1 })))
+}
+
+async fn delete_post(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    require_ingest_key(&state, &headers)?;
+    let connection = state
+        .database
+        .connect()
+        .map_err(|error| ApiError(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))?;
+    let deleted = connection
+        .execute(
+            "DELETE FROM posts WHERE id = ?1",
+            libsql::params![id.clone()],
+        )
+        .await
+        .map_err(|error| ApiError(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))?;
+    if deleted == 0 {
+        return Err(ApiError(
+            StatusCode::NOT_FOUND,
+            format!("Post {id} was not found"),
+        ));
+    }
+    Ok(Json(serde_json::json!({ "deleted": 1 })))
 }
 
 fn build_app(database: Database) -> Router {
@@ -343,6 +461,7 @@ fn build_app(database: Database) -> Router {
     Router::new()
         .route("/health", get(health))
         .route("/posts", post(ingest_posts).get(list_posts))
+        .route("/posts/:id", patch(update_post).delete(delete_post))
         .with_state(state)
         .layer(cors)
 }
