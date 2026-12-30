@@ -461,7 +461,7 @@ fn build_app(database: Database) -> Router {
     Router::new()
         .route("/health", get(health))
         .route("/posts", post(ingest_posts).get(list_posts))
-        .route("/posts/:id", patch(update_post).delete(delete_post))
+        .route("/posts/{id}", patch(update_post).delete(delete_post))
         .with_state(state)
         .layer(cors)
 }
