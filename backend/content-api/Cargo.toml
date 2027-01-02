@@ -1,5 +1,5 @@
 [package]
-name = "post_creation_backend"
+name = "content_api_backend"
 version = "0.1.0"
 edition = "2024"
 
@@ -19,3 +19,7 @@ uuid = { version = "1.30.0", features = ["v4"] }
 [[bin]]
 name = "main"
 path = "api/axum.rs"
+
+[[bin]]
+name = "posts"
+path = "src/main.rs"

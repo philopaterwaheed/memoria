@@ -1,4 +1,4 @@
-#[path = "../src/main.rs"]
+#[path = "../src/lib.rs"]
 #[allow(dead_code)]
 mod posts;
 

@@ -385,6 +385,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "content_api_backend"
+version = "0.1.0"
+dependencies = [
+ "axum 0.8.9",
+ "chrono",
+ "dotenvy",
+ "libsql",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tower 0.5.3",
+ "tower-http 0.7.1",
+ "uuid",
+ "vercel_runtime",
+]
+
+[[package]]
 name = "core-foundation"
 version = "0.9.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1332,23 +1349,6 @@ name = "pin-project-lite"
 version = "0.2.19"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f120c8d5021b34abd2f2ffd7ee96687cbcd6c54a3e68d86b6169f4a5cd480ffe"
-
-[[package]]
-name = "post_creation_backend"
-version = "0.1.0"
-dependencies = [
- "axum 0.8.9",
- "chrono",
- "dotenvy",
- "libsql",
- "serde",
- "serde_json",
- "tokio",
- "tower 0.5.3",
- "tower-http 0.7.1",
- "uuid",
- "vercel_runtime",
-]
 
 [[package]]
 name = "ppv-lite86"
